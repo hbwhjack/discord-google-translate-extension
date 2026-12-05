@@ -1,0 +1,9 @@
+.jb-discord-translation {
+  color: #f5d547;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  line-height: 1.5;
+  font-size: 0.95em;
+  overflow-wrap: anywhere;
+  text-shadow: 0 0 0.5px rgba(0, 0, 0, 0.2);
+}

@@ -1,13 +1,4 @@
-const SETTINGS_KEY = 'settings';
-const cacheApi = globalThis.JBDiscordTranslateCache;
-const DEFAULT_SETTINGS = {
-  targetLanguage: 'zh-CN',
-  translateDirectMessages: false,
-  serverFilterMode: 'off',
-  serverFilterList: '',
-  channelFilterMode: 'off',
-  channelFilterList: '',
-};
+const { SETTINGS_KEY, loadSettings, normalizeSettings, showTargetLanguage } = globalThis.JBDiscordTranslateSettings;
 
 const targetLanguageSelect = document.getElementById('target-language');
 const translateDirectMessagesCheckbox = document.getElementById('translate-direct-messages');
@@ -20,49 +11,17 @@ const clearCacheButton = document.getElementById('clear-cache');
 const exportButton = document.getElementById('export-settings');
 const importFileInput = document.getElementById('import-settings-file');
 const statusNode = document.getElementById('status');
+const controls = [saveButton, clearCacheButton, exportButton, importFileInput];
+let statusTimer;
 
-function normalizeFilterMode(value, fallback = 'off') {
-  return ['off', 'whitelist', 'blacklist'].includes(value) ? value : fallback;
-}
-
-function normalizeIdList(value = '') {
-  return String(value)
-    .split(/[\n,]/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-    .join('\n');
-}
-
-function normalizeSettings(raw = {}) {
-  return {
-    targetLanguage: typeof raw.targetLanguage === 'string' && raw.targetLanguage.trim()
-      ? raw.targetLanguage.trim()
-      : DEFAULT_SETTINGS.targetLanguage,
-    translateDirectMessages: Boolean(raw.translateDirectMessages),
-    serverFilterMode: normalizeFilterMode(raw.serverFilterMode, DEFAULT_SETTINGS.serverFilterMode),
-    serverFilterList: normalizeIdList(raw.serverFilterList),
-    channelFilterMode: normalizeFilterMode(raw.channelFilterMode, DEFAULT_SETTINGS.channelFilterMode),
-    channelFilterList: normalizeIdList(raw.channelFilterList),
-  };
-}
-
-function isCacheEntry(entry) {
-  return Boolean(entry && typeof entry.translation === 'string' && typeof entry.updatedAt === 'number');
-}
-
-function normalizeCache(raw = {}) {
-  return Object.fromEntries(Object.entries(raw || {}).filter(([, value]) => isCacheEntry(value)));
-}
-
-async function loadSettings() {
-  const stored = await chrome.storage.local.get(SETTINGS_KEY);
-  const settings = normalizeSettings(stored?.[SETTINGS_KEY]);
-  await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
-  return settings;
+async function cacheCommand(type, payload = {}) {
+  const result = await chrome.runtime.sendMessage({ type, ...payload });
+  if (!result?.ok) throw new Error(result?.error || 'Cache request failed.');
+  return result.value;
 }
 
 function applySettings(settings) {
-  targetLanguageSelect.value = settings.targetLanguage;
+  showTargetLanguage(targetLanguageSelect, settings.targetLanguage);
   translateDirectMessagesCheckbox.checked = settings.translateDirectMessages;
   serverFilterModeSelect.value = settings.serverFilterMode;
   serverFilterListTextarea.value = settings.serverFilterList;
@@ -70,8 +29,8 @@ function applySettings(settings) {
   channelFilterListTextarea.value = settings.channelFilterList;
 }
 
-function collectSettingsFromForm() {
-  return normalizeSettings({
+async function saveSettings() {
+  const settings = normalizeSettings({
     targetLanguage: targetLanguageSelect.value,
     translateDirectMessages: translateDirectMessagesCheckbox.checked,
     serverFilterMode: serverFilterModeSelect.value,
@@ -79,95 +38,61 @@ function collectSettingsFromForm() {
     channelFilterMode: channelFilterModeSelect.value,
     channelFilterList: channelFilterListTextarea.value,
   });
-}
-
-async function saveSettings() {
-  const settings = collectSettingsFromForm();
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
-  setStatus('Settings saved.');
-}
-
-async function clearCache() {
-  await cacheApi.clearShardedCacheInStorage(chrome.storage.local);
-  setStatus('Translation cache cleared.');
 }
 
 async function exportSettings() {
-  const stored = await chrome.storage.local.get(SETTINGS_KEY);
-  const payload = {
-    settings: normalizeSettings(stored?.[SETTINGS_KEY]),
-    translationCache: normalizeCache(await cacheApi.exportCacheFromStorage(chrome.storage.local)),
-    exportedAt: new Date().toISOString(),
-    schemaVersion: cacheApi.STORAGE_SCHEMA_VERSION,
-  };
+  const payload = await cacheCommand('JB_CACHE_EXPORT');
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = 'jb-discord-translate-export.json';
   link.click();
-  URL.revokeObjectURL(url);
-  setStatus('Export created.');
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function importSettings(file) {
-  const text = await file.text();
-  const parsed = JSON.parse(text);
-  const settings = normalizeSettings(parsed?.settings);
-  const translationCache = normalizeCache(parsed?.translationCache);
-  await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
-  await cacheApi.importCacheToStorage(chrome.storage.local, translationCache);
+  const parsed = JSON.parse(await file.text());
+  if (!parsed?.settings || typeof parsed.settings !== 'object' || Array.isArray(parsed.settings)
+    || (parsed.translationCache != null && (typeof parsed.translationCache !== 'object'
+      || Array.isArray(parsed.translationCache)))) {
+    throw new Error('Invalid settings backup.');
+  }
+  const settings = normalizeSettings(parsed.settings);
+  await cacheCommand('JB_CACHE_IMPORT', { settings, entries: parsed.translationCache });
   applySettings(settings);
-  importFileInput.value = '';
-  setStatus('Settings and cache imported.');
 }
 
 function setStatus(message) {
   statusNode.textContent = message;
-  window.clearTimeout(setStatus.timer);
-  setStatus.timer = window.setTimeout(() => {
-    statusNode.textContent = '';
-  }, 2400);
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { statusNode.textContent = ''; }, 2400);
 }
 
-async function init() {
-  applySettings(await loadSettings());
-}
-
-saveButton.addEventListener('click', () => {
-  saveSettings().catch((error) => {
+async function runAction(action, success, failure) {
+  controls.forEach((control) => { control.disabled = true; });
+  try {
+    await action();
+    if (success) setStatus(success);
+  } catch (error) {
     console.error(error);
-    setStatus('Failed to save settings.');
-  });
-});
-
-clearCacheButton.addEventListener('click', () => {
-  clearCache().catch((error) => {
-    console.error(error);
-    setStatus('Failed to clear cache.');
-  });
-});
-
-exportButton.addEventListener('click', () => {
-  exportSettings().catch((error) => {
-    console.error(error);
-    setStatus('Failed to export settings.');
-  });
-});
-
-importFileInput.addEventListener('change', () => {
-  const [file] = importFileInput.files || [];
-  if (!file) {
-    return;
+    setStatus(failure);
+  } finally {
+    controls.forEach((control) => { control.disabled = false; });
   }
+}
 
-  importSettings(file).catch((error) => {
-    console.error(error);
-    setStatus('Failed to import settings.');
-  });
+saveButton.addEventListener('click', () => runAction(saveSettings, 'Settings saved.', 'Failed to save settings.'));
+clearCacheButton.addEventListener('click', () => runAction(
+  () => cacheCommand('JB_CACHE_CLEAR'), 'Translation cache cleared.', 'Failed to clear cache.',
+));
+exportButton.addEventListener('click', () => runAction(exportSettings, 'Export created.', 'Failed to export settings.'));
+importFileInput.addEventListener('change', () => {
+  const [file] = importFileInput.files;
+  if (!file) return;
+  importFileInput.value = '';
+  return runAction(() => importSettings(file), 'Settings and cache imported.', 'Failed to import settings.');
 });
 
-init().catch((error) => {
-  console.error(error);
-  setStatus('Failed to load settings.');
-});
+runAction(async () => applySettings(await loadSettings()), '', 'Failed to load settings.');

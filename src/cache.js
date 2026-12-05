@@ -10,33 +10,18 @@ export function buildCacheKey(text, targetLang) {
 }
 
 export function isCacheEntryFresh(entry, now = Date.now()) {
-  return Boolean(
-    entry
-      && typeof entry.translation === 'string'
-      && typeof entry.updatedAt === 'number'
-      && now - entry.updatedAt <= CACHE_TTL_MS,
-  );
+  return Boolean(entry && typeof entry.translation === 'string' && entry.translation
+    && Number.isFinite(entry.updatedAt) && now - entry.updatedAt <= CACHE_TTL_MS);
 }
 
 export function pruneExpiredEntries(entries = {}, now = Date.now()) {
   return Object.fromEntries(
-    Object.entries(entries || {}).filter(([, entry]) => isCacheEntryFresh(entry, now)),
+    Object.entries(entries || {}).filter(([key, entry]) => key.includes('::') && isCacheEntryFresh(entry, now)),
   );
 }
 
-export function mergeCacheEntries(existingEntries = {}, incomingEntries = {}, now = Date.now()) {
-  const merged = {
-    ...pruneExpiredEntries(existingEntries, now),
-  };
-
-  for (const [key, entry] of Object.entries(pruneExpiredEntries(incomingEntries, now))) {
-    const existing = merged[key];
-    if (!existing || entry.updatedAt >= existing.updatedAt) {
-      merged[key] = entry;
-    }
-  }
-
-  return merged;
+export function mergeCacheEntries(existingEntries, incomingEntries, now = Date.now()) {
+  return flattenBuckets({ existingEntries, incomingEntries }, now);
 }
 
 export function getBucketStorageKey(bucketIndex) {
@@ -49,11 +34,9 @@ export function getAllBucketStorageKeys(bucketCount = CACHE_BUCKET_COUNT) {
 
 export function hashCacheKey(cacheKey = '') {
   let hash = 0;
-
   for (let index = 0; index < cacheKey.length; index += 1) {
     hash = (hash * 31 + cacheKey.charCodeAt(index)) >>> 0;
   }
-
   return hash;
 }
 
@@ -65,35 +48,26 @@ export function getBucketStorageKeyForCacheKey(cacheKey, bucketCount = CACHE_BUC
   return getBucketStorageKey(getBucketIndexForCacheKey(cacheKey, bucketCount));
 }
 
-export function normalizeBucketEntries(bucketEntries = {}, now = Date.now()) {
-  return pruneExpiredEntries(bucketEntries, now);
-}
-
-export function distributeEntriesAcrossBuckets(entries = {}, now = Date.now(), bucketCount = CACHE_BUCKET_COUNT) {
+export function distributeEntriesAcrossBuckets(entries, now = Date.now(), bucketCount = CACHE_BUCKET_COUNT) {
   const buckets = {};
-
   for (const [cacheKey, entry] of Object.entries(pruneExpiredEntries(entries, now))) {
     const bucketKey = getBucketStorageKeyForCacheKey(cacheKey, bucketCount);
-    const existingBucket = buckets[bucketKey] ?? {};
-    buckets[bucketKey] = mergeCacheEntries(existingBucket, { [cacheKey]: entry }, now);
+    (buckets[bucketKey] ??= {})[cacheKey] = entry;
   }
-
   return buckets;
 }
 
-export function flattenBuckets(bucketRecord = {}, now = Date.now()) {
-  let merged = {};
-
+export function flattenBuckets(bucketRecord, now = Date.now()) {
+  const merged = new Map();
   for (const bucketEntries of Object.values(bucketRecord || {})) {
-    merged = mergeCacheEntries(merged, normalizeBucketEntries(bucketEntries, now), now);
+    for (const [key, entry] of Object.entries(pruneExpiredEntries(bucketEntries, now))) {
+      const existing = merged.get(key);
+      if (!existing || entry.updatedAt >= existing.updatedAt) merged.set(key, entry);
+    }
   }
-
-  return merged;
+  return Object.fromEntries(merged);
 }
 
 export function getCacheMeta(bucketCount = CACHE_BUCKET_COUNT) {
-  return {
-    version: STORAGE_SCHEMA_VERSION,
-    bucketCount,
-  };
+  return { version: STORAGE_SCHEMA_VERSION, bucketCount };
 }

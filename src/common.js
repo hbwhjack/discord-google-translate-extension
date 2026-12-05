@@ -14,64 +14,31 @@ export function normalizeWhitespace(text = '') {
 
 export function shouldTranslateText(text = '') {
   const normalized = normalizeWhitespace(text);
-  if (normalized.length < MIN_TRANSLATABLE_LENGTH) {
-    return false;
-  }
-
-  return /[\p{L}\p{N}]/u.test(normalized);
+  return normalized.length >= MIN_TRANSLATABLE_LENGTH && /[\p{L}\p{N}]/u.test(normalized);
 }
 
 export function splitForGoogleTranslate(text, maxLength = 1800) {
-  const normalized = normalizeWhitespace(text);
-  if (!normalized) {
-    return [];
-  }
+  if (!Number.isInteger(maxLength) || maxLength < 2) throw new RangeError('Invalid chunk length.');
 
-  if (normalized.length <= maxLength) {
-    return [normalized];
-  }
-
-  const words = normalized.split(' ');
+  let remaining = normalizeWhitespace(text);
   const chunks = [];
-  let current = '';
-
-  for (const word of words) {
-    if (word.length > maxLength) {
-      if (current) {
-        chunks.push(current);
-        current = '';
-      }
-
-      for (let index = 0; index < word.length; index += maxLength) {
-        chunks.push(word.slice(index, index + maxLength));
-      }
-      continue;
-    }
-
-    const next = current ? `${current} ${word}` : word;
-    if (next.length > maxLength) {
-      chunks.push(current);
-      current = word;
-      continue;
-    }
-
-    current = next;
+  while (remaining.length > maxLength) {
+    const window = remaining.slice(0, maxLength + 1);
+    const space = Math.max(window.lastIndexOf(' '), window.lastIndexOf('\n'));
+    let end = space > 0 ? space : maxLength;
+    // Keep both UTF-16 code units of astral characters in the same request.
+    if (remaining.charCodeAt(end) >= 0xDC00 && remaining.charCodeAt(end) <= 0xDFFF) end--;
+    chunks.push(remaining.slice(0, end));
+    remaining = remaining.slice(end).trimStart();
   }
-
-  if (current) {
-    chunks.push(current);
-  }
-
+  if (remaining) chunks.push(remaining);
   return chunks;
 }
 
 export function normalizeGoogleTranslateResponse(payload) {
-  if (!Array.isArray(payload) || !Array.isArray(payload[0])) {
-    return '';
-  }
-
+  if (!Array.isArray(payload?.[0])) return '';
   return payload[0]
-    .map((segment) => (Array.isArray(segment) ? segment[0] ?? '' : ''))
+    .map((segment) => Array.isArray(segment) && typeof segment[0] === 'string' ? segment[0] : '')
     .join('')
     .trim();
 }

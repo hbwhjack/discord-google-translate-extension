@@ -1,22 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import '../src/settings.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const projectRoot = path.resolve(__dirname, '..');
+const { normalizeSettings } = globalThis.JBDiscordTranslateSettings;
 
-async function loadText(relativePath) {
-  return readFile(path.join(projectRoot, relativePath), 'utf8');
-}
-
-test('content script detects Discord DM routes and skips translating them', async () => {
-  const script = await loadText('src/content.js');
-
-  assert.equal(
-    script.includes("pathname.startsWith('/channels/@me/')"),
-    true,
-    'DM routes should be detected explicitly so private messages are not translated',
-  );
+test('DM translation requires an explicit boolean opt-in, including on import', () => {
+  assert.equal(normalizeSettings(null).translateDirectMessages, false);
+  assert.equal(normalizeSettings({ translateDirectMessages: 'false' }).translateDirectMessages, false);
+  assert.equal(normalizeSettings({ translateDirectMessages: true }).translateDirectMessages, true);
 });

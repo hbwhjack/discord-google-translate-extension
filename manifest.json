@@ -1,18 +1,20 @@
 {
   "manifest_version": 3,
   "name": "Discord Google Translate Overlay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Automatically translates Discord Web messages with Google Translate and shows yellow translated text below the original.",
   "permissions": ["storage"],
-  "host_permissions": [
-    "https://discord.com/*",
-    "https://translate.googleapis.com/*"
-  ],
+  "host_permissions": ["https://translate.googleapis.com/*"],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
   "options_page": "options/options.html",
   "content_scripts": [
     {
       "matches": ["https://discord.com/*"],
-      "js": ["src/cache-runtime.js", "src/content.js"],
+      "js": ["src/settings.js", "src/content.js"],
+      "css": ["src/content.css"],
       "run_at": "document_idle"
     }
   ],

@@ -33,3 +33,10 @@ test('normalizeGoogleTranslateResponse flattens google array payload', () => {
 
   assert.equal(normalizeGoogleTranslateResponse(payload), '你好世界');
 });
+
+test('chunk boundaries keep astral characters intact', () => {
+  const input = 'abc😀def𠀀ghi';
+  const parts = splitForGoogleTranslate(input, 4);
+  assert.equal(parts.join(''), input);
+  assert.ok(parts.every((part) => part.length <= 4 && part.isWellFormed()));
+});

@@ -23,7 +23,7 @@ test('manifest exposes an options page for extension settings', async () => {
 
 test('content script has settings keys for target language and DM toggle', async () => {
   const script = await loadText('src/content.js');
-  assert.equal(script.includes("const SETTINGS_KEY = 'settings';"), true);
+  assert.equal(script.includes("SETTINGS_KEY, loadSettings, normalizeSettings"), true);
   assert.equal(script.includes('translateDirectMessages'), true);
   assert.equal(script.includes('targetLanguage'), true);
 });
